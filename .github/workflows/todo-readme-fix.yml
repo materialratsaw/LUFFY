@@ -1,0 +1,165 @@
+name: Fix TODO README
+
+on:
+  workflow_dispatch:
+
+jobs:
+  fix-readme:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dev
+          fetch-depth: 0
+
+      - name: Fetch main baseline
+        run: git fetch origin main:main --depth=1
+
+      - name: Patch and verify README TODO section
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          import subprocess
+          import difflib
+
+          README = Path('README.md')
+          TITLE = '### 📝 Complete TODO List'
+          CHANGED = {
+              'luffy/deepscaler/utils.py',
+              'luffy/verl/verl/protocol.py',
+          }
+          REMOVE_LINES = [
+              '- [ ] **luffy/verl/verl/third_party/vllm/vllm_v_0_4_2/worker.py:291** - (shengguangming): maybe we should also flag the megatron is initialized\n',
+          ]
+          INSERT_AFTER = [
+              (
+                  '- [ ] **luffy/verl/verl/third_party/vllm/vllm_v_0_4_2/megatron_weight_loaders.py:254** - need to implement a general way to deal with prefix\n',
+                  [
+                      '- [ ] **luffy/verl/verl/third_party/vllm/vllm_v_0_4_2/megatron_weight_loaders.py:272** - (shengguangming): latest commit in vllm fix awq for this function and add load_weights\n',
+                      '- [ ] **luffy/verl/verl/third_party/vllm/vllm_v_0_4_2/model_loader.py:141** - (sgm): This is a hack, we need to register the load_weight() func for each model in vllm\n',
+                      '- [ ] **luffy/verl/verl/third_party/vllm/vllm_v_0_4_2/model_loader.py:226** - (sgm): This is a hack, we need to register the load_weight() func for each model in vllm\n',
+                      '- [ ] **luffy/verl/verl/third_party/vllm/vllm_v_0_4_2/model_runner.py:274** - (sgm): perform sampling on rank 0\n',
+                  ],
+              ),
+              (
+                  '- [ ] **luffy/verl/verl/third_party/vllm/vllm_v_0_5_4/megatron_weight_loaders.py:254** - need to implement a general way to deal with prefix\n',
+                  [
+                      '- [ ] **luffy/verl/verl/third_party/vllm/vllm_v_0_5_4/megatron_weight_loaders.py:272** - (shengguangming): latest commit in vllm fix awq for this function and add load_weights\n',
+                  ],
+              ),
+          ]
+
+          text = README.read_text(encoding='utf-8')
+          for line in REMOVE_LINES:
+              assert text.count(line) == 1, f'remove anchor count != 1: {line!r}'
+              text = text.replace(line, '', 1)
+          for anchor, lines in INSERT_AFTER:
+              assert text.count(anchor) == 1, f'insert anchor count != 1: {anchor!r}'
+              text = text.replace(anchor, anchor + ''.join(lines), 1)
+
+          ENTRY_RE = re.compile(r'^- \[ \] \*\*(?P<path>.+):(?P<line>\d+)\*\*\s*-\s*(?P<text>.*)$')
+
+          def section_bounds(content):
+              lines = content.splitlines()
+              starts = [i for i, line in enumerate(lines) if line.strip() == TITLE]
+              assert len(starts) == 1, f'expected one title, found {len(starts)}'
+              start = starts[0]
+              end = len(lines)
+              for i in range(start + 1, len(lines)):
+                  if lines[i].lstrip().startswith('#'):
+                      end = i
+                      break
+              return start, end, lines
+
+          def parse_entries(content):
+              start, end, lines = section_bounds(content)
+              entries = []
+              for i in range(start, end):
+                  line = lines[i]
+                  if not line.strip():
+                      continue
+                  assert line.startswith('- ['), f'unexpected TODO section line {i + 1}: {line!r}'
+                  match = ENTRY_RE.match(line)
+                  assert match, f'unparseable entry {i + 1}: {line!r}'
+                  entries.append((match.group('path'), int(match.group('line')), match.group('text')))
+              keys = [(path, line) for path, line, _ in entries]
+              assert keys == sorted(keys), 'TODO entries are not sorted by path then line'
+              return entries
+
+          main_text = subprocess.check_output(['git', 'show', 'main:README.md'], text=True)
+          head_text = subprocess.check_output(['git', 'show', 'HEAD:README.md'], text=True)
+          main_entries = parse_entries(main_text)
+          new_entries = parse_entries(text)
+          assert text.count(TITLE) == 1
+          assert len(new_entries) == 215, f'expected 215 entries, got {len(new_entries)}'
+
+          def by_path(entries):
+              result = {}
+              for path, line, item_text in entries:
+                  result.setdefault(path, []).append((line, item_text))
+              return result
+
+          main_by_path = by_path(main_entries)
+          new_by_path = by_path(new_entries)
+          for path, values in main_by_path.items():
+              if path not in CHANGED:
+                  assert new_by_path.get(path, []) == values, f'unchanged file entries changed: {path}'
+          for path in new_by_path:
+              assert path in main_by_path or path in CHANGED, f'unexpected TODO path: {path}'
+
+          expected_utils = [
+              (45, 'Add logging for API calls and errors'),
+              (46, 'Support batch processing for multiple prompts'),
+              (47, 'Add timeout configuration for API calls'),
+              (107, 'Implement Vertex AI initialization and authentication'),
+              (108, 'Configure safety settings for content generation'),
+              (109, 'Set up GenerativeModel with proper system instructions'),
+              (110, 'Implement retry logic with exponential backoff'),
+              (111, 'Add comprehensive error handling for API access issues'),
+              (112, 'Handle rate limiting and quota management'),
+              (113, 'Implement response validation and text extraction'),
+              (114, 'Add support for different generation configurations'),
+          ]
+          expected_protocol = [
+              (114, 'Optimize memory usage during tensor reshaping'),
+              (115, 'Add support for different tensor types and shapes'),
+              (136, 'Optimize tensor view operations for performance'),
+              (137, 'Add error handling for invalid batch dimensions'),
+              (169, '(zhangchi.usc1992) add consistency check'),
+              (265, 'we can actually lift this restriction if needed'),
+              (351, '(zhangchi.usc1992) whether to copy'),
+          ]
+          assert new_by_path['luffy/deepscaler/utils.py'] == expected_utils
+          assert new_by_path['luffy/verl/verl/protocol.py'] == expected_protocol
+
+          head_start, head_end, head_lines = section_bounds(head_text)
+          new_start, new_end, new_lines = section_bounds(text)
+          assert head_lines[:head_start] == new_lines[:new_start], 'README prefix outside TODO changed'
+          assert head_lines[head_end:] == new_lines[new_end:], 'README suffix outside TODO changed'
+
+          main_start, main_end, main_lines = section_bounds(main_text)
+          main_section = '\n'.join(main_lines[main_start:main_end])
+          new_section = '\n'.join(new_lines[new_start:new_end])
+          diff = list(difflib.unified_diff(main_section.splitlines(), new_section.splitlines(), fromfile='main/README.md', tofile='dev/README.md', lineterm=''))
+          print(f'Entries: main={len(main_entries)}, patched={len(new_entries)}')
+          print('--- main to patched TODO section diff ---')
+          print('\n'.join(diff[:240]))
+
+          README.write_text(text, encoding='utf-8')
+          print('README.md patched and verified')
+          PY
+
+      - name: Commit and push README fix
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add README.md
+          if git diff --cached --quiet; then
+            echo "README.md already contains the expected fix"
+          else
+            git commit -m "docs: restore unchanged TODO entries"
+            git push origin HEAD:dev
+          fi
